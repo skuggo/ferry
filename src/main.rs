@@ -171,12 +171,16 @@ fn run() -> i32 {
             Cmd::Status { paths } => {
                 ferry::commands::status::run(&cfg, &rebase(&paths, true)?, mode)
             }
-            Cmd::Pull { paths, force, prune } => {
-                ferry::commands::pull::run(&cfg, &rebase(&paths, true)?, force, prune, mode)
-            }
-            Cmd::Push { paths, force, prune } => {
-                ferry::commands::push::run(&cfg, &rebase(&paths, true)?, force, prune, mode)
-            }
+            Cmd::Pull {
+                paths,
+                force,
+                prune,
+            } => ferry::commands::pull::run(&cfg, &rebase(&paths, true)?, force, prune, mode),
+            Cmd::Push {
+                paths,
+                force,
+                prune,
+            } => ferry::commands::push::run(&cfg, &rebase(&paths, true)?, force, prune, mode),
             Cmd::Sync {
                 path,
                 select,

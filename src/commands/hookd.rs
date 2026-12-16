@@ -146,8 +146,7 @@ mod imp {
                 .with_context(|| format!("removing stale {}", socket.display()))?;
         }
         if let Some(dir) = socket.parent() {
-            std::fs::create_dir_all(dir)
-                .with_context(|| format!("creating {}", dir.display()))?;
+            std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
         }
         let listener = match UnixListener::bind(socket) {
             Ok(listener) => listener,
@@ -169,7 +168,8 @@ mod imp {
     /// `IDLE_EXIT`, keeping the session alive in between.
     fn serve(cfg: &Config, config_path: &Path, listener: &UnixListener) -> Result<()> {
         let mut session: Option<Ftp> = None;
-        let mut state = StateCache::new(state_path_for(&cfg.paths.local_root, ExecutionMode::Apply));
+        let mut state =
+            StateCache::new(state_path_for(&cfg.paths.local_root, ExecutionMode::Apply));
         let mut last_request = Instant::now();
         let mut last_keepalive = Instant::now();
         loop {
@@ -210,7 +210,9 @@ mod imp {
         stream: UnixStream,
     ) {
         if stream.set_nonblocking(false).is_err()
-            || stream.set_read_timeout(Some(Duration::from_secs(5))).is_err()
+            || stream
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .is_err()
         {
             return;
         }

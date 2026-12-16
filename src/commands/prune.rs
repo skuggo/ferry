@@ -24,7 +24,11 @@ use std::path::Path;
 /// file's parent; if that fails (the folder may be gone too), the nearest
 /// ancestor that lists, and checks the next path segment is absent there.
 /// Any doubt -- no ancestor lists, or the segment is present -- is `false`.
-pub fn remote_confirms_absent<R: Remote + ?Sized>(ftp: &mut R, remote_root: &str, rel: &str) -> bool {
+pub fn remote_confirms_absent<R: Remote + ?Sized>(
+    ftp: &mut R,
+    remote_root: &str,
+    rel: &str,
+) -> bool {
     let root = listable_remote_root(remote_root);
     let segments: Vec<&str> = rel.split('/').filter(|s| !s.is_empty()).collect();
     let mut reconnected = false;
@@ -115,7 +119,8 @@ pub fn prune_remote(
         println!("would prune (remote) {rel}");
         return Ok(());
     }
-    ftp.rm(remote_path).with_context(|| format!("pruning remote {remote_path}"))?;
+    ftp.rm(remote_path)
+        .with_context(|| format!("pruning remote {remote_path}"))?;
     state.files.remove(rel);
     println!("pruned (remote) {rel}: deleted locally");
     Ok(())
@@ -151,7 +156,10 @@ mod tests {
 
     impl Remote for Tree {
         fn list_dir(&mut self, dir: &str) -> Result<Vec<Entry>> {
-            let kids = self.0.get(dir).ok_or_else(|| anyhow::anyhow!("450 {dir}"))?;
+            let kids = self
+                .0
+                .get(dir)
+                .ok_or_else(|| anyhow::anyhow!("450 {dir}"))?;
             Ok(kids
                 .iter()
                 .map(|(n, d)| Entry {
@@ -169,7 +177,11 @@ mod tests {
     }
 
     fn tree(dirs: &[(&str, Vec<(&'static str, bool)>)]) -> Tree {
-        Tree(dirs.iter().map(|(d, k)| (d.to_string(), k.clone())).collect())
+        Tree(
+            dirs.iter()
+                .map(|(d, k)| (d.to_string(), k.clone()))
+                .collect(),
+        )
     }
 
     #[test]
@@ -212,7 +224,10 @@ mod tests {
     #[test]
     fn only_untouched_synced_files_may_go() {
         assert_eq!(unchanged_since_sync("a", Some("a")), None);
-        assert_eq!(unchanged_since_sync("a", Some("b")), Some("changed since the last sync"));
+        assert_eq!(
+            unchanged_since_sync("a", Some("b")),
+            Some("changed since the last sync")
+        );
         assert_eq!(unchanged_since_sync("a", None), Some("never synced"));
     }
 

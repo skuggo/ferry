@@ -298,7 +298,13 @@ fn push_target(
             // only an untouched copy of a file deleted locally since its sync.
             if prune && let Some(h) = remote_hash.as_deref() {
                 crate::commands::prune::prune_remote(
-                    ftp, state, local_root, &remote_path, rel, h, mode,
+                    ftp,
+                    state,
+                    local_root,
+                    &remote_path,
+                    rel,
+                    h,
+                    mode,
                 )?;
             }
         }

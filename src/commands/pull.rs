@@ -364,7 +364,13 @@ fn pull_target(
             // untouched copy the remote provably no longer has.
             if prune && let Some(h) = local_hash.as_deref() {
                 crate::commands::prune::prune_local(
-                    ftp, state, local_root, remote_root, rel, h, mode,
+                    ftp,
+                    state,
+                    local_root,
+                    remote_root,
+                    rel,
+                    h,
+                    mode,
                 )?;
             }
         }

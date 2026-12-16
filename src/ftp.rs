@@ -281,7 +281,9 @@ impl Ftp {
             suppaftp::FtpError::UnexpectedResponse(r)
                 if r.status == suppaftp::Status::NotLoggedIn =>
             {
-                anyhow::Error::from(crate::error::Exit::Auth(format!("ftp login as {user}: {e}")))
+                anyhow::Error::from(crate::error::Exit::Auth(format!(
+                    "ftp login as {user}: {e}"
+                )))
             }
             _ => anyhow::anyhow!("ftp login as {user}: the server dropped the session: {e}"),
         })?;

@@ -91,7 +91,9 @@ pub fn run(cooldown_secs: i64, mode: ExecutionMode) -> Result<()> {
         let local_root = &resolved.config.paths.local_root;
         match crate::commands::hookd::request(local_root, &rel, true, cooldown_secs) {
             Some(crate::commands::hookd::Answer::Cooled) => {
-                eprintln!("ferry hook: {tool} {rel} — within {cooldown_secs}s cooldown, skipping pull");
+                eprintln!(
+                    "ferry hook: {tool} {rel} — within {cooldown_secs}s cooldown, skipping pull"
+                );
                 return Ok(());
             }
             Some(crate::commands::hookd::Answer::Done(msg)) => {

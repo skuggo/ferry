@@ -98,18 +98,20 @@ fn rm_remote_only_file_succeeds() {
 fn rm_recursive_removes_remote_folders_that_hold_no_files() {
     // Folders that were never mirrored locally (ferry pulls files only) and
     // hold nothing but empty folders used to read as "no such directory".
-    let (host, port, _c) = start_ftp();
-    let mut ftp = Ftp::connect(&host, port, "test", "testpw", true).unwrap();
-    ftp.mkdir("/old").unwrap();
-    ftp.mkdir("/old/boards").unwrap();
-    ftp.mkdir("/old/people").unwrap();
-    ftp.mkdir("/old/people/a").unwrap();
-    ftp.mkdir("/old/rooms").unwrap();
-    ftp.upload_bytes("/old/rooms/r.c", b"r\n").unwrap();
+    let fixture = start_ftp();
+    let mut ftp =
+        Ftp::connect(&fixture.host, fixture.control_port, "test", "testpw", true).unwrap();
+    ftp.mkdir(&remote_path("old")).unwrap();
+    ftp.mkdir(&remote_path("old/boards")).unwrap();
+    ftp.mkdir(&remote_path("old/people")).unwrap();
+    ftp.mkdir(&remote_path("old/people/a")).unwrap();
+    ftp.mkdir(&remote_path("old/rooms")).unwrap();
+    ftp.upload_bytes(&remote_path("old/rooms/r.c"), b"r\n")
+        .unwrap();
 
     let workdir = tempfile::tempdir().unwrap();
     let local_root = workdir.path();
-    let cfg_path = write_config(local_root, &host, port);
+    let cfg_path = write_config(local_root, &fixture);
 
     let out = run_rm(&cfg_path, &["old", "--recursive"]);
     assert!(
@@ -121,7 +123,7 @@ fn rm_recursive_removes_remote_folders_that_hold_no_files() {
     // Ask the parent: vsftpd answers `LIST` of a missing folder with an empty
     // success, not an error.
     let gone = |ftp: &mut Ftp, name: &str| {
-        !ftp.list("/")
+        !ftp.list(support::REMOTE_ROOT)
             .unwrap()
             .iter()
             .any(|e| e.name.trim_end_matches('/').rsplit('/').next() == Some(name))
@@ -129,8 +131,8 @@ fn rm_recursive_removes_remote_folders_that_hold_no_files() {
     assert!(gone(&mut ftp, "old"), "remote /old should be removed");
 
     // Only empty folders left: a second tree with no files at all.
-    ftp.mkdir("/bare").unwrap();
-    ftp.mkdir("/bare/x").unwrap();
+    ftp.mkdir(&remote_path("bare")).unwrap();
+    ftp.mkdir(&remote_path("bare/x")).unwrap();
     let out = run_rm(&cfg_path, &["bare", "--recursive"]);
     assert!(
         out.status.success(),

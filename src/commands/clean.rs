@@ -37,15 +37,22 @@ pub fn run(config_path: &Path, paths: &[String], hours: i64, mode: ExecutionMode
         let dir = if arg.trim_matches('/').is_empty() {
             cfg.paths.remote_root.clone()
         } else {
-            remote_join(&cfg.paths.remote_root, &safe_rel(arg.trim_end_matches('/'))?)
+            remote_join(
+                &cfg.paths.remote_root,
+                &safe_rel(arg.trim_end_matches('/'))?,
+            )
         };
-        found += clean_dir(&mut ftp, &dir, cutoff, mode)
-            .with_context(|| format!("cleaning {dir}"))?;
+        found +=
+            clean_dir(&mut ftp, &dir, cutoff, mode).with_context(|| format!("cleaning {dir}"))?;
     }
     eprintln!(
         "{found} leftover temp file{} {}",
         if found == 1 { "" } else { "s" },
-        if mode.is_dry_run() { "found" } else { "removed" }
+        if mode.is_dry_run() {
+            "found"
+        } else {
+            "removed"
+        }
     );
     Ok(())
 }
@@ -62,7 +69,11 @@ fn clean_dir(
     let mut pending = vec![dir.trim_end_matches('/').to_string()];
     let mut top = true;
     while let Some(current) = pending.pop() {
-        let target = if current.is_empty() { "/" } else { current.as_str() };
+        let target = if current.is_empty() {
+            "/"
+        } else {
+            current.as_str()
+        };
         let mut listed = ftp.list(target);
         // Retry once on a fresh session: a dead one would fail every
         // directory after it (see walk.rs).
