@@ -10,7 +10,7 @@
 use crate::commands::walk::{remote_join, safe_arg, walk_local, walk_remote};
 use crate::commands::{ExecutionMode, state_path_for};
 use crate::config::Config;
-use crate::ftp::Ftp;
+use crate::ftp::{Ftp, Remote};
 use crate::ignored::Matcher;
 use crate::state::StateFile;
 use anyhow::{Context, Result};
@@ -146,10 +146,22 @@ fn remove_recursive(
         local_files.insert(rel.to_string());
     }
 
+    // The folders as well: the file walks above report files only, so a
+    // folder holding nothing but empty folders was invisible -- the subtree
+    // looked absent and its folders were left behind on the server.
+    let mut remote_dirs: BTreeSet<String> = BTreeSet::new();
+    if remote_is_dir(ftp, &cfg.paths.remote_root, rel) {
+        collect_remote_dirs(ftp, &cfg.paths.remote_root, rel, &mut remote_dirs);
+    }
+    let mut local_dirs: BTreeSet<String> = BTreeSet::new();
+    if local_full.is_dir() {
+        collect_local_dirs(&local_full, rel, &mut local_dirs);
+    }
+
     let mut all: BTreeSet<String> = BTreeSet::new();
     all.extend(remote_files.iter().cloned());
     all.extend(local_files.iter().cloned());
-    if all.is_empty() {
+    if all.is_empty() && remote_dirs.is_empty() && local_dirs.is_empty() {
         anyhow::bail!("no such directory on remote or local: {rel}");
     }
 
@@ -175,6 +187,12 @@ fn remove_recursive(
         )?;
         collect_dirs_at_or_below(f, rel, &mut dirs);
     }
+    // A folder that held files on the server is a server folder too.
+    for f in &remote_files {
+        collect_dirs_at_or_below(f, rel, &mut remote_dirs);
+    }
+    dirs.extend(remote_dirs.iter().cloned());
+    dirs.extend(local_dirs.iter().cloned());
 
     for d in dirs.iter().rev() {
         if mode.is_dry_run() {
@@ -182,14 +200,17 @@ fn remove_recursive(
             continue;
         }
 
+        // Only ask the server to remove folders it has; a local-only empty
+        // folder would otherwise print a spurious warning.
         let remote_dir = remote_join(&cfg.paths.remote_root, d);
-        let remote_ok = match ftp.rmdir(&remote_dir) {
-            Ok(()) => true,
-            Err(e) => {
-                eprintln!("warning: could not remove remote dir {d}/: {e:#}");
-                false
-            }
-        };
+        let remote_ok = remote_dirs.contains(d)
+            && match ftp.rmdir(&remote_dir) {
+                Ok(()) => true,
+                Err(e) => {
+                    eprintln!("warning: could not remove remote dir {d}/: {e:#}");
+                    false
+                }
+            };
         let local_dir = local_root.join(d);
         let local_ok = if local_dir.is_dir() {
             match std::fs::remove_dir(&local_dir) {
@@ -208,6 +229,74 @@ fn remove_recursive(
     }
 
     Ok(())
+}
+
+/// Whether `rel` names a real (non-symlink) directory on the server: its parent
+/// lists it as one. Asking the parent avoids trusting `LIST <path>`, which some
+/// servers answer with an empty success for a missing path and others with the
+/// entry itself for a file.
+fn remote_is_dir<R: Remote + ?Sized>(ftp: &mut R, remote_root: &str, rel: &str) -> bool {
+    let (parent_rel, leaf) = match rel.rsplit_once('/') {
+        Some((p, l)) => (p, l),
+        None => ("", rel),
+    };
+    let parent = remote_join(remote_root, parent_rel);
+    let Ok(entries) = ftp.list_dir(&parent) else {
+        return false;
+    };
+    entries
+        .iter()
+        .any(|e| e.is_dir && !e.is_symlink && entry_leaf(&e.name) == leaf)
+}
+
+/// Every directory at or below `rel` on the server (`rel` included), empty or
+/// not. Symlinked directories are never followed. A folder that will not list
+/// is kept (its removal will warn) but not descended into.
+fn collect_remote_dirs<R: Remote + ?Sized>(
+    ftp: &mut R,
+    remote_root: &str,
+    rel: &str,
+    out: &mut BTreeSet<String>,
+) {
+    out.insert(rel.to_string());
+    let Ok(entries) = ftp.list_dir(&remote_join(remote_root, rel)) else {
+        return;
+    };
+    for e in entries {
+        if !e.is_dir || e.is_symlink {
+            continue;
+        }
+        let name = entry_leaf(&e.name);
+        if name.is_empty() || name == "." || name == ".." {
+            continue;
+        }
+        collect_remote_dirs(ftp, remote_root, &format!("{rel}/{name}"), out);
+    }
+}
+
+/// Every directory at or below the local `full` path (named by `rel`), empty
+/// or not. Symlinks are not followed.
+fn collect_local_dirs(full: &Path, rel: &str, out: &mut BTreeSet<String>) {
+    out.insert(rel.to_string());
+    let Ok(read) = std::fs::read_dir(full) else {
+        return;
+    };
+    for entry in read.flatten() {
+        let Ok(kind) = entry.file_type() else {
+            continue;
+        };
+        if !kind.is_dir() || kind.is_symlink() {
+            continue;
+        }
+        let name = entry.file_name().to_string_lossy().into_owned();
+        collect_local_dirs(&entry.path(), &format!("{rel}/{name}"), out);
+    }
+}
+
+/// The last path segment of a LIST entry name: servers send either the bare
+/// name or the full path.
+fn entry_leaf(name: &str) -> &str {
+    name.trim_end_matches('/').rsplit('/').next().unwrap_or("")
 }
 
 /// Delete one file from the sides indicated by `on_remote`/`on_local`, drop its
@@ -299,5 +388,100 @@ mod tests {
     #[test]
     fn single_file_target_collects_no_dirs() {
         assert!(dirs("notes.txt", "notes.txt").is_empty());
+    }
+}
+
+#[cfg(test)]
+mod empty_dir_tests {
+    use super::*;
+    use crate::ftp::Entry;
+    use std::collections::HashMap;
+
+    /// A fake server: directory path -> its entries (name, is_dir, is_symlink).
+    struct Tree(HashMap<String, Vec<(&'static str, bool, bool)>>);
+
+    impl Remote for Tree {
+        fn list_dir(&mut self, dir: &str) -> Result<Vec<Entry>> {
+            let key = dir.trim_end_matches('/');
+            let key = if key.is_empty() { "/" } else { key };
+            let entries = self
+                .0
+                .get(key)
+                .ok_or_else(|| anyhow::anyhow!("550 {dir}"))?;
+            Ok(entries
+                .iter()
+                .map(|&(name, is_dir, is_symlink)| Entry {
+                    name: name.to_string(),
+                    is_dir,
+                    is_symlink,
+                    size: 0,
+                    modified: chrono::Utc::now(),
+                })
+                .collect())
+        }
+        fn file_size(&mut self, _path: &str) -> Result<u64> {
+            anyhow::bail!("not a file")
+        }
+    }
+
+    fn tree() -> Tree {
+        Tree(HashMap::from([
+            (
+                "/".to_string(),
+                vec![
+                    ("old", true, false),
+                    ("notes.txt", false, false),
+                    ("link", true, true),
+                ],
+            ),
+            (
+                "/old".to_string(),
+                vec![("boards", true, false), ("people", true, false)],
+            ),
+            ("/old/boards".to_string(), vec![]),
+            // A server that sends full paths in LIST.
+            (
+                "/old/people".to_string(),
+                vec![("/old/people/a", true, false)],
+            ),
+            ("/old/people/a".to_string(), vec![]),
+        ]))
+    }
+
+    #[test]
+    fn empty_remote_folders_are_found_bottom_up() {
+        // players/tramane/priests2 on 3k.org, 2026-12-16: 48 empty folders
+        // survived rm --recursive because the walk only saw files.
+        let mut t = tree();
+        assert!(remote_is_dir(&mut t, "/", "old"));
+        let mut dirs = BTreeSet::new();
+        collect_remote_dirs(&mut t, "/", "old", &mut dirs);
+        let order: Vec<_> = dirs.iter().rev().cloned().collect();
+        assert_eq!(
+            order,
+            vec!["old/people/a", "old/people", "old/boards", "old"]
+        );
+    }
+
+    #[test]
+    fn files_symlinks_and_missing_paths_are_not_folders() {
+        let mut t = tree();
+        assert!(!remote_is_dir(&mut t, "/", "notes.txt"));
+        assert!(!remote_is_dir(&mut t, "/", "link"));
+        assert!(!remote_is_dir(&mut t, "/", "gone"));
+        assert!(!remote_is_dir(&mut t, "/", "missing/deeper"));
+    }
+
+    #[test]
+    fn local_folders_include_empty_ones() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("old/a/b")).unwrap();
+        std::fs::create_dir_all(dir.path().join("old/c")).unwrap();
+        let mut out = BTreeSet::new();
+        collect_local_dirs(&dir.path().join("old"), "old", &mut out);
+        assert_eq!(
+            out.into_iter().collect::<Vec<_>>(),
+            vec!["old", "old/a", "old/a/b", "old/c"]
+        );
     }
 }
